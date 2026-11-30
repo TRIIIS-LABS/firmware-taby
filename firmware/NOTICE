@@ -7,7 +7,9 @@ Taby talking live (firmware 1.3.0 and later) links two more, fetched by firmware
 - PlutoVG (sammycageagle/plutovg f63f9b5), MIT License, Copyright (c) 2020-2026 Samuel Ugochukwu.
 - PlutoVG's rasterizer and stroker derive from FreeType: portions of this software are copyright (c) 2000-2014 The FreeType Project (www.freetype.org). All rights reserved. Used under the FreeType License (FTL), https://freetype.org/license.html.
 
-Source extraction retains the existing Waveshare board integration. Waveshare reference sources: https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-1.64 and https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-1.32.
+Source extraction retains the existing Waveshare board integration. Waveshare reference sources: https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-1.64, https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-1.32 and, for the lcd-1.46 target, https://github.com/waveshareteam/ESP32-S3-Touch-LCD-1.46.
+
+The lcd-1.46 target vendors the SPD2010 panel driver from Waveshare's ESP32-S3-Touch-LCD-1.46 ESP-IDF example (firmware/components/esp_lcd_spd2010), Copyright 2023 Espressif Systems (Shanghai) CO LTD, Apache-2.0.
 
 Host dependencies: esptool 4.11.0 (GPL-2.0-or-later) and pyserial 3.5 (BSD-3-Clause) are installed separately from PyPI; their licenses remain with their distributions.
 

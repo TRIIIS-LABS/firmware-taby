@@ -38,6 +38,18 @@
       "models": [],
       "status": "planned",
       "availability": "coming_soon"
+    },
+    {
+      "board": "lcd-1.46",
+      "revision": "original",
+      "display": {
+        "shape": "round",
+        "width_px": 412,
+        "height_px": 412
+      },
+      "models": [],
+      "status": "prototype",
+      "availability": "community_port"
     }
   ]
 }
