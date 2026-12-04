@@ -26,8 +26,10 @@
 #include "services/gatt/ble_svc_gatt.h"
 #include "taby_mqtt.h"
 #include "taby_power.h"
+#include "taby_ble_payload.h"
 #include "taby_build_info.h"
 #include "taby_display.h"
+#include "taby_identity.h"
 #include "taby_reusable_preview.h"
 #include "taby_reusable_ui.h"
 #include "taby_runtime.h"
@@ -60,6 +62,13 @@ static const ble_uuid128_t k_taby_state_characteristic_uuid =
 static const ble_uuid128_t k_taby_power_characteristic_uuid =
     BLE_UUID128_INIT(0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xA0,
                      0x00, 0x40, 0x00, 0x00, 0x59, 0x42, 0x41, 0x54);
+/* Protocol 2 (1.4.4): the choice state, and who this Taby is (taby_ble_payload.h). */
+static const ble_uuid128_t k_taby_choice_characteristic_uuid =
+    BLE_UUID128_INIT(0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xA0,
+                     0x00, 0x40, 0x00, 0x00, 0x59, 0x42, 0x41, 0x54);
+static const ble_uuid128_t k_taby_info_characteristic_uuid =
+    BLE_UUID128_INIT(0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xA0,
+                     0x00, 0x40, 0x00, 0x00, 0x59, 0x42, 0x41, 0x54);
 
 static char s_device_name[TABY_BLE_DEVICE_NAME_SIZE] = "Taby";
 static char s_last_event_payload[TABY_BLE_EVENT_PAYLOAD_SIZE] = "READY";
@@ -70,7 +79,10 @@ static uint16_t s_command_value_handle = 0;
 static uint16_t s_event_value_handle = 0;
 static uint16_t s_state_value_handle = 0;
 static uint16_t s_power_value_handle = 0;
+static uint16_t s_choice_value_handle = 0;
+static uint16_t s_info_value_handle = 0;
 static bool s_notify_enabled = false;
+static volatile bool s_choice_notify_enabled = false;
 static bool s_started = false;
 static bool s_advertising = false;
 static bool s_synced = false;
@@ -265,10 +277,13 @@ static void reset_transport_runtime_state(void) {
     s_synced = false;
     s_connection_handle = BLE_HS_CONN_HANDLE_NONE;
     s_notify_enabled = false;
+    s_choice_notify_enabled = false;
     s_command_value_handle = 0;
     s_event_value_handle = 0;
     s_state_value_handle = 0;
     s_power_value_handle = 0;
+    s_choice_value_handle = 0;
+    s_info_value_handle = 0;
     publish_event_payload("READY", false);
 }
 
@@ -521,6 +536,95 @@ static int power_characteristic_access(
     return 0;
 }
 
+static size_t current_choice_payload(char *payload, size_t payload_size) {
+    taby_reusable_choice_signal_t signal = {0};
+    taby_reusable_ui_read_choice_signal(&signal);
+    return taby_ble_choice_payload(payload, payload_size, &signal);
+}
+
+static int choice_characteristic_access(
+    uint16_t conn_handle,
+    uint16_t attr_handle,
+    struct ble_gatt_access_ctxt *ctxt,
+    void *arg) {
+    (void)conn_handle;
+    (void)attr_handle;
+    (void)arg;
+
+    if (ctxt->op != BLE_GATT_ACCESS_OP_READ_CHR) {
+        return BLE_ATT_ERR_UNLIKELY;
+    }
+
+    char payload[TABY_BLE_CHOICE_PAYLOAD_SIZE];
+    size_t length = current_choice_payload(payload, sizeof(payload));
+    if (length == 0) {
+        return BLE_ATT_ERR_UNLIKELY;
+    }
+    if (os_mbuf_append(ctxt->om, payload, length) != 0) {
+        return BLE_ATT_ERR_INSUFFICIENT_RES;
+    }
+
+    return 0;
+}
+
+/* From the touch task (taby_reusable_ui_set_choice_listener): a new choice is
+   sent to a desktop that subscribed; one that reads 0006 instead sees it too. */
+static void notify_choice_changed(void) {
+    uint16_t conn_handle = s_connection_handle;
+    uint16_t value_handle = s_choice_value_handle;
+    if (!s_started || !s_choice_notify_enabled ||
+        conn_handle == BLE_HS_CONN_HANDLE_NONE || value_handle == 0) {
+        return;
+    }
+
+    char payload[TABY_BLE_CHOICE_PAYLOAD_SIZE];
+    size_t length = current_choice_payload(payload, sizeof(payload));
+    if (length == 0) {
+        return;
+    }
+    struct os_mbuf *om = ble_hs_mbuf_from_flat(payload, length);
+    if (!om) {
+        ESP_LOGW(TAG, "choice notify allocation failed");
+        return;
+    }
+    int rc = ble_gatts_notify_custom(conn_handle, value_handle, om);
+    if (rc != 0) {
+        ESP_LOGW(TAG, "choice notify failed rc=%d", rc);
+    }
+}
+
+static int info_characteristic_access(
+    uint16_t conn_handle,
+    uint16_t attr_handle,
+    struct ble_gatt_access_ctxt *ctxt,
+    void *arg) {
+    (void)conn_handle;
+    (void)attr_handle;
+    (void)arg;
+
+    if (ctxt->op != BLE_GATT_ACCESS_OP_READ_CHR) {
+        return BLE_ATT_ERR_UNLIKELY;
+    }
+
+    /* The same identity USB INFO reports as device_id. */
+    const taby_identity_t *identity = taby_identity_get();
+    char payload[TABY_BLE_INFO_PAYLOAD_SIZE];
+    size_t length = taby_ble_info_payload(
+        payload,
+        sizeof(payload),
+        identity ? identity->device_id : NULL,
+        taby_firmware_version());
+    if (length == 0) {
+        ESP_LOGW(TAG, "info payload unavailable");
+        return BLE_ATT_ERR_UNLIKELY;
+    }
+    if (os_mbuf_append(ctxt->om, payload, length) != 0) {
+        return BLE_ATT_ERR_INSUFFICIENT_RES;
+    }
+
+    return 0;
+}
+
 static const struct ble_gatt_svc_def k_gatt_services[] = {
     {
         .type = BLE_GATT_SVC_TYPE_PRIMARY,
@@ -549,6 +653,18 @@ static const struct ble_gatt_svc_def k_gatt_services[] = {
                 .access_cb = power_characteristic_access,
                 .flags = BLE_GATT_CHR_F_READ,
                 .val_handle = &s_power_value_handle,
+            },
+            {
+                .uuid = &k_taby_choice_characteristic_uuid.u,
+                .access_cb = choice_characteristic_access,
+                .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY,
+                .val_handle = &s_choice_value_handle,
+            },
+            {
+                .uuid = &k_taby_info_characteristic_uuid.u,
+                .access_cb = info_characteristic_access,
+                .flags = BLE_GATT_CHR_F_READ,
+                .val_handle = &s_info_value_handle,
             },
             {0},
         },
@@ -589,6 +705,7 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
             if (event->connect.status == 0) {
                 s_connection_handle = event->connect.conn_handle;
                 s_notify_enabled = false;
+                s_choice_notify_enabled = false;
                 s_advertising = false;
                 publish_event_payload("READY", false);
                 clear_last_error();
@@ -610,6 +727,7 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
                 event->disconnect.reason);
             s_connection_handle = BLE_HS_CONN_HANDLE_NONE;
             s_notify_enabled = false;
+            s_choice_notify_enabled = false;
             s_advertising = false;
             start_advertising();
             return 0;
@@ -620,6 +738,9 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
                 if (s_notify_enabled) {
                     notify_last_event_payload();
                 }
+            } else if (event->subscribe.attr_handle == s_choice_value_handle) {
+                s_choice_notify_enabled = event->subscribe.cur_notify != 0;
+                ESP_LOGI(TAG, "choice subscription=%d", s_choice_notify_enabled ? 1 : 0);
             }
             return 0;
         case BLE_GAP_EVENT_CONN_UPDATE:
@@ -949,6 +1070,7 @@ esp_err_t taby_ble_transport_init(const taby_identity_t *identity) {
 
     nimble_port_freertos_init(ble_host_task);
     s_started = true;
+    taby_reusable_ui_set_choice_listener(notify_choice_changed);
     clear_last_error();
     ESP_LOGI(TAG, "nimble transport ready name=%s", s_device_name);
     return ESP_OK;
@@ -965,6 +1087,10 @@ esp_err_t taby_ble_transport_shutdown(void) {
         bt_controller_status_for_log(),
         (uint32_t)esp_get_free_heap_size(),
         (uint32_t)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+
+    /* No choice notify may start while NimBLE stops. */
+    taby_reusable_ui_set_choice_listener(NULL);
+    s_choice_notify_enabled = false;
 
     if (s_advertising) {
         int adv_stop_rc = ble_gap_adv_stop();

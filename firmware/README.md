@@ -218,7 +218,15 @@ Select Bluetooth on the device to use its BLE GATT service:
 `54414259-0000-4000-a000-000000000001`. Write a short UTF-8 animation or `UI/...`
 command as one characteristic value (without the USB newline) to the
 characteristic ending in `0002`; subscribe to events on `0003` before writing.
-`0004` is readable state, and `0005` is readable power information. The firmware
+`0004` is readable state, and `0005` is readable power information. Since 1.4.4
+`0006` is the latest choice the face was pressed for, readable and notified to a
+subscriber: `{"signal":3,"choice":"left"}` (`left`, `right` or `none`, counted as
+USB's `CHOICE_SIGNAL` counts). `0007` says who the Taby is, with exactly three
+keys: `{"protocol":2,"deviceId":"taby_…","firmwareVersion":"1.4.4"}`, the id
+being USB INFO's `device_id`. USB INFO lists `bluetooth_v2` in `capabilities`
+for this, and the desktop app offers Bluetooth only to a Taby that lists it.
+The payloads are in `main/taby_ble_payload.c`, tested by
+`tests/test_bluetooth.py`. The firmware
 supports one controller at a time and does not use BLE bonding. BLE event payloads
 use their own `READY`/`OK`/`ERR` messages rather than USB's `TABY:` prefix; an
 animation the board lacks is a successful write answered

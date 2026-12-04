@@ -139,3 +139,7 @@ void taby_reusable_ui_deactivate_choice_input(void);
 bool taby_reusable_ui_render_card(const taby_reusable_card_t *card);
 void taby_reusable_ui_read_choice_signal(taby_reusable_choice_signal_t *signal);
 const char *taby_reusable_ui_choice_selection_name(taby_reusable_choice_selection_t selection);
+/* Called from the touch task after each new choice, so the Bluetooth link can
+   tell a desktop that listens. NULL stops it. */
+typedef void (*taby_reusable_choice_listener_t)(void);
+void taby_reusable_ui_set_choice_listener(taby_reusable_choice_listener_t listener);

@@ -519,6 +519,9 @@ static void add_usb_capabilities(cJSON *root) {
     if (taby_live_talk_offered()) {
         cJSON_AddItemToArray(capabilities, cJSON_CreateString("voice_motion"));
     }
+    /* Bluetooth the desktop can finish (1.4.4): the GATT service also serves
+       0006, the choice state, and 0007, protocol 2 identity (taby_ble_payload.h). */
+    cJSON_AddItemToArray(capabilities, cJSON_CreateString("bluetooth_v2"));
     cJSON_AddItemToObject(root, "capabilities", capabilities);
 }
 
