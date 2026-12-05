@@ -117,8 +117,7 @@ is skipped, since the face
 makes its own way in. A dark screen draws nothing. The round board keeps its
 GIFs.
 
-Talking with no `VOICE_MOTION` (over Bluetooth, which does not carry it, or
-from an app that sends none) talks by itself: after half a second without the
+Talking with no `VOICE_MOTION` (from an app that sends none) talks by itself: after half a second without the
 app's first run, the mouth moves through made-up syllables, as unsynced with
 the voice as the talking clip it replaces. Before this the face talked with its
 mouth shut where 1.2.0's clip had moved it. A run that comes, even a late one,
@@ -225,8 +224,24 @@ USB's `CHOICE_SIGNAL` counts). `0007` says who the Taby is, with exactly three
 keys: `{"protocol":2,"deviceId":"taby_…","firmwareVersion":"1.4.4"}`, the id
 being USB INFO's `device_id`. USB INFO lists `bluetooth_v2` in `capabilities`
 for this, and the desktop app offers Bluetooth only to a Taby that lists it.
-The payloads are in `main/taby_ble_payload.c`, tested by
-`tests/test_bluetooth.py`. The firmware
+Also since 1.4.4 Bluetooth does what USB does. `0008` says what the Taby can
+do, with USB INFO's key names: `schema`, `device_id`, `firmware_version`,
+`assets_version`, `hardware_target`, `display_shape` and `capabilities` (INFO's
+list without the USB-serial-only `info`, `diag`, `logs` and `wifi_setup`), at
+most 480 bytes, one long read. `0009` is the face's latest gesture as
+`GESTURE_SIGNAL` says it, readable and notified to a subscriber. The command
+path takes `BRIGHTNESS`, `EYE_MOTION`, `SEASON`, `VOICE_MOTION`,
+`GESTURE_SIGNAL`, `CHOICE_SIGNAL`, `PING` and `TRANSPORT_DEFAULT usb`, and
+answers each with USB's reply without `TABY:` and with `OK ` in front where USB
+has no OK or ERR word: `OK SEASON {"season":"christmas","look":"hat",…}`.
+`INFO`, `DIAG`, `LOGS`, Wi-Fi setup, `CLAIM` and the resets stay USB-only
+(`ERR unsupported_command <WORD>`). `TRANSPORT_DEFAULT usb`, over either link,
+turns Bluetooth off at once: USB saved as the default, the link ended, the radio
+shut down, no restart and no card. The Taby advertises the name `Taby ` and the
+last six characters of its `device_id` (INFO's `bluetooth_name`), so an app that
+has just turned Bluetooth on over USB knows which one to connect. The payloads
+are in `main/taby_ble_payload.c` and `main/taby_ble_commands.c`, tested by
+`tests/test_bluetooth.py` and `tests/test_bluetooth_contract.py`. The firmware
 supports one controller at a time and does not use BLE bonding. BLE event payloads
 use their own `READY`/`OK`/`ERR` messages rather than USB's `TABY:` prefix; an
 animation the board lacks is a successful write answered

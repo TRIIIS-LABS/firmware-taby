@@ -780,14 +780,32 @@ esp_err_t taby_onboarding_activate_transport_mode(taby_transport_pref_t preferre
     }
 }
 
+esp_err_t taby_onboarding_bluetooth_off(void) {
+    /* Saved first, so a restart midway still comes back on USB. */
+    ESP_RETURN_ON_ERROR(
+        taby_onboarding_persist_transport_choice(TABY_TRANSPORT_PREF_USB),
+        TAG,
+        "persist usb transport choice failed");
+    ESP_RETURN_ON_ERROR(
+        taby_ble_transport_shutdown(),
+        TAG,
+        "stop bluetooth failed");
+    /* A pairing card still on screen gives way to the face; otherwise what
+       the app last showed stays. */
+    if (s_stage == TABY_ONBOARDING_STAGE_BLUETOOTH_HINT ||
+        s_stage == TABY_ONBOARDING_STAGE_USB_HINT) {
+        s_stage = TABY_ONBOARDING_STAGE_INACTIVE;
+        s_render_pending = false;
+        taby_runtime_refresh_current_state();
+    }
+    return ESP_OK;
+}
+
 esp_err_t taby_onboarding_set_transport_default(taby_transport_pref_t preferred_mode) {
     if (preferred_mode == TABY_TRANSPORT_PREF_USB) {
-        ESP_RETURN_ON_ERROR(
-            taby_onboarding_persist_transport_choice(preferred_mode),
-            TAG,
-            "persist usb transport choice failed");
-        taby_onboarding_show_usb_hint();
-        return ESP_OK;
+        /* The app's Forget (1.4.4): Bluetooth goes off now, not at the next
+           restart, and no card is drawn. */
+        return taby_onboarding_bluetooth_off();
     }
 
     if (preferred_mode == TABY_TRANSPORT_PREF_WIFI) {
