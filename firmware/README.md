@@ -237,7 +237,7 @@ has no OK or ERR word: `OK SEASON {"season":"christmas","look":"hat",…}`.
 `INFO`, `DIAG`, `LOGS`, Wi-Fi setup, `CLAIM` and the resets stay USB-only
 (`ERR unsupported_command <WORD>`). `TRANSPORT_DEFAULT usb`, over either link,
 turns Bluetooth off at once: USB saved as the default, the link ended, the radio
-shut down, no restart and no card. The Taby advertises the name `Taby ` and the
+shut down, no restart and no card. INFO and `0008` list `bluetooth_off` for this. The Taby advertises the name `Taby ` and the
 last six characters of its `device_id` (INFO's `bluetooth_name`), so an app that
 has just turned Bluetooth on over USB knows which one to connect. The payloads
 are in `main/taby_ble_payload.c` and `main/taby_ble_commands.c`, tested by

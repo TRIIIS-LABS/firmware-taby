@@ -28,7 +28,8 @@ SANITIZERS = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
 # USB INFO's capabilities on a 1.64 board running 1.4.4, in INFO's order.
 USB_CAPABILITIES = ["info", "diag", "logs", "brightness", "display_orientation", "display_orientation_auto",
                     "transport_default", "reusable_ui", "touch", "gesture", "wifi_setup",
-                    "unsupported_animation", "clear", "eye_motion", "season", "voice_motion", "bluetooth_v2"]
+                    "unsupported_animation", "clear", "eye_motion", "season", "voice_motion", "bluetooth_v2",
+                    "bluetooth_off"]
 PETERS = dict(device_id="taby_0b92d3e80ee246d744e54c8b", firmware_version="1.4.4", assets_version="0.4.1",
               hardware_target="amoled-1.64", display_shape="rectangle")
 # The contract's own example for 0008 (CONTRACT.md §2), which the app side tests against.
@@ -36,7 +37,8 @@ CONTRACT_ABILITIES = (
     '{"schema":"taby_ble_abilities_v1","device_id":"taby_0b92d3e80ee246d744e54c8b","firmware_version":"1.4.4",'
     '"assets_version":"0.4.1","hardware_target":"amoled-1.64","display_shape":"rectangle","capabilities":['
     '"brightness","display_orientation","display_orientation_auto","transport_default","reusable_ui","touch",'
-    '"gesture","unsupported_animation","clear","eye_motion","season","voice_motion","bluetooth_v2"]}')
+    '"gesture","unsupported_animation","clear","eye_motion","season","voice_motion","bluetooth_v2",'
+    '"bluetooth_off"]}')
 
 
 def hexed(text):
@@ -194,7 +196,8 @@ class BluetoothContractTest(unittest.TestCase):
                                            "hardware_target", "display_shape", "capabilities"])
         self.assertEqual(abilities["capabilities"],
                          [c for c in USB_CAPABILITIES if c not in ("info", "diag", "logs", "wifi_setup")])
-        for capability in ("voice_motion", "eye_motion", "season", "gesture", "brightness", "bluetooth_v2"):
+        for capability in ("voice_motion", "eye_motion", "season", "gesture", "brightness", "bluetooth_v2",
+                           "bluetooth_off"):
             self.assertIn(capability, abilities["capabilities"])
 
     def test_usb_serial_only_capabilities_are_left_out_and_nothing_else(self):
@@ -203,11 +206,11 @@ class BluetoothContractTest(unittest.TestCase):
         self.assertEqual(set(USB_CAPABILITIES + ["future_thing"]) - offered, {"info", "diag", "logs", "wifi_setup"})
 
     def test_abilities_fit_one_long_read_even_with_room_to_grow(self):
-        # Today 405 bytes for Peter's Taby; three more capabilities still fit.
-        self.assertEqual(self.abilities()["length"], 405)
+        # Today 421 bytes for Peter's Taby; three more capabilities still fit.
+        self.assertEqual(self.abilities()["length"], 421)
         many = USB_CAPABILITIES + ["future_one", "future_two", "future_three"]
         got = self.abilities(capabilities=many)
-        self.assertGreater(got["length"], 405)
+        self.assertGreater(got["length"], 421)
         self.assertLessEqual(got["length"], 480)
         too_many = self.abilities(capabilities=many + [f"another_long_capability_name_{n}" for n in range(10)])
         self.assertEqual(too_many["length"], 0, "over 480 bytes is no payload, never a cut one")

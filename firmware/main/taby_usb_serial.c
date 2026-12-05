@@ -528,6 +528,10 @@ size_t taby_usb_capability_names(const char **names, size_t max) {
        0008, what it can do, and 0009, gestures; the command path takes what
        USB takes (taby_ble_commands.h). */
     TABY_CAPABILITY("bluetooth_v2");
+    /* TRANSPORT_DEFAULT usb turns Bluetooth off at once, no card, no restart
+       (1.4.4): what the app's Forget sends. Before, the radio stayed on and
+       "OPEN TABY / USB-C" waited for a restart. */
+    TABY_CAPABILITY("bluetooth_off");
 #undef TABY_CAPABILITY
     return count;
 }
