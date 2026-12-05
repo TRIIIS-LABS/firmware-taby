@@ -26,17 +26,27 @@
 #include "services/gatt/ble_svc_gatt.h"
 #include "taby_mqtt.h"
 #include "taby_power.h"
+#include "taby_ble_commands.h"
+#include "taby_ble_payload.h"
 #include "taby_build_info.h"
 #include "taby_display.h"
+#include "taby_eye_motion.h"
+#include "taby_identity.h"
+#include "taby_live_talk.h"
+#include "taby_onboarding.h"
 #include "taby_reusable_preview.h"
 #include "taby_reusable_ui.h"
 #include "taby_runtime.h"
+#include "taby_season.h"
+#include "taby_transport_prefs.h"
 #include "taby_transport_protocol.h"
+#include "taby_usb_serial.h"
 
 static const char *TAG = "taby_ble_transport";
 
 #define TABY_BLE_DEVICE_NAME_SIZE 32
-#define TABY_BLE_EVENT_PAYLOAD_SIZE 128
+/* A reply is one notify of at most TABY_BLE_REPLY_MAX bytes (taby_ble_commands.h). */
+#define TABY_BLE_EVENT_PAYLOAD_SIZE TABY_BLE_REPLY_SIZE
 #define TABY_BLE_COMMAND_BUFFER_SIZE 256
 #define TABY_BLE_COMMAND_QUEUE_LENGTH 4
 #define TABY_BLE_COMMAND_TASK_STACK_SIZE 4096
@@ -60,6 +70,20 @@ static const ble_uuid128_t k_taby_state_characteristic_uuid =
 static const ble_uuid128_t k_taby_power_characteristic_uuid =
     BLE_UUID128_INIT(0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xA0,
                      0x00, 0x40, 0x00, 0x00, 0x59, 0x42, 0x41, 0x54);
+/* Protocol 2 (1.4.4): the choice state, and who this Taby is (taby_ble_payload.h). */
+static const ble_uuid128_t k_taby_choice_characteristic_uuid =
+    BLE_UUID128_INIT(0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xA0,
+                     0x00, 0x40, 0x00, 0x00, 0x59, 0x42, 0x41, 0x54);
+static const ble_uuid128_t k_taby_info_characteristic_uuid =
+    BLE_UUID128_INIT(0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xA0,
+                     0x00, 0x40, 0x00, 0x00, 0x59, 0x42, 0x41, 0x54);
+/* The full contract (1.4.4): what this Taby can do, and the face's gestures (taby_ble_commands.h). */
+static const ble_uuid128_t k_taby_abilities_characteristic_uuid =
+    BLE_UUID128_INIT(0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xA0,
+                     0x00, 0x40, 0x00, 0x00, 0x59, 0x42, 0x41, 0x54);
+static const ble_uuid128_t k_taby_gesture_characteristic_uuid =
+    BLE_UUID128_INIT(0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xA0,
+                     0x00, 0x40, 0x00, 0x00, 0x59, 0x42, 0x41, 0x54);
 
 static char s_device_name[TABY_BLE_DEVICE_NAME_SIZE] = "Taby";
 static char s_last_event_payload[TABY_BLE_EVENT_PAYLOAD_SIZE] = "READY";
@@ -70,7 +94,15 @@ static uint16_t s_command_value_handle = 0;
 static uint16_t s_event_value_handle = 0;
 static uint16_t s_state_value_handle = 0;
 static uint16_t s_power_value_handle = 0;
+static uint16_t s_choice_value_handle = 0;
+static uint16_t s_info_value_handle = 0;
+static uint16_t s_abilities_value_handle = 0;
+static uint16_t s_gesture_value_handle = 0;
 static bool s_notify_enabled = false;
+static volatile bool s_choice_notify_enabled = false;
+static volatile bool s_gesture_notify_enabled = false;
+static volatile bool s_bluetooth_off_pending = false;
+static TaskHandle_t s_gesture_task_handle = NULL;
 static bool s_started = false;
 static bool s_advertising = false;
 static bool s_synced = false;
@@ -86,6 +118,7 @@ static TaskHandle_t s_command_task_handle = NULL;
 #endif
 
 typedef struct {
+    taby_ble_command_kind_t kind;
     bool is_ui_command;
     bool is_brightness_command;
     bool is_display_orientation_command;
@@ -265,25 +298,30 @@ static void reset_transport_runtime_state(void) {
     s_synced = false;
     s_connection_handle = BLE_HS_CONN_HANDLE_NONE;
     s_notify_enabled = false;
+    s_choice_notify_enabled = false;
     s_command_value_handle = 0;
     s_event_value_handle = 0;
     s_state_value_handle = 0;
     s_power_value_handle = 0;
+    s_choice_value_handle = 0;
+    s_info_value_handle = 0;
+    s_abilities_value_handle = 0;
+    s_gesture_value_handle = 0;
+    s_gesture_notify_enabled = false;
     publish_event_payload("READY", false);
 }
 
 static void build_device_name(const taby_identity_t *identity) {
-    snprintf(s_device_name, sizeof(s_device_name), "Taby");
-    if (!identity || identity->device_id[0] == '\0') {
-        return;
+    if (taby_ble_device_name(
+            s_device_name,
+            sizeof(s_device_name),
+            identity ? identity->device_id : NULL) == 0) {
+        snprintf(s_device_name, sizeof(s_device_name), "Taby");
     }
-
-    size_t id_len = strlen(identity->device_id);
-    const char *suffix = identity->device_id + (id_len > 6 ? id_len - 6 : 0);
-    snprintf(s_device_name, sizeof(s_device_name), "Taby %s", suffix);
 }
 
 static uint8_t queue_command_job(
+    taby_ble_command_kind_t kind,
     bool is_ui_command,
     bool is_brightness_command,
     bool is_display_orientation_command,
@@ -303,6 +341,7 @@ static uint8_t queue_command_job(
         return BLE_ATT_ERR_INSUFFICIENT_RES;
     }
 
+    job->kind = kind;
     job->is_ui_command = is_ui_command;
     job->is_brightness_command = is_brightness_command;
     job->is_display_orientation_command = is_display_orientation_command;
@@ -322,6 +361,60 @@ static uint8_t queue_command_job(
     snprintf(event_payload, event_payload_size, "%s", job->event_payload);
     uint8_t att_error = job->att_error;
     free(job);
+    return att_error;
+}
+
+/* Commands that only read, or only answer: replied to at once, without the
+   command task. Returns the ATT result, or -1 when the command is not one. */
+static int answer_here(taby_ble_command_kind_t kind, const char *command) {
+    char reply[TABY_BLE_EVENT_PAYLOAD_SIZE] = {0};
+    char json[TABY_BLE_EVENT_PAYLOAD_SIZE] = {0};
+    int att_error = 0;
+    switch (kind) {
+        case TABY_BLE_COMMAND_PING:
+            taby_ble_ok_reply(reply, sizeof(reply), "PONG", NULL);
+            break;
+        case TABY_BLE_COMMAND_BLUETOOTH_KEEP:
+            /* Already on: Bluetooth is how this arrived. */
+            taby_ble_ok_reply(
+                reply,
+                sizeof(reply),
+                strncmp(command, "TRANSPORT_MODE", 14) == 0 ? "TRANSPORT_MODE" : "TRANSPORT_DEFAULT",
+                NULL);
+            break;
+        case TABY_BLE_COMMAND_GESTURE_SIGNAL: {
+            board_amoled_1_64_gesture_state_t state = {0};
+            board_amoled_1_64_gesture_signal(&state);
+            taby_ble_gesture_json(json, sizeof(json), state.signal, (unsigned)state.gesture);
+            taby_ble_ok_reply(reply, sizeof(reply), "GESTURE_SIGNAL", json);
+            break;
+        }
+        case TABY_BLE_COMMAND_CHOICE_SIGNAL: {
+            taby_reusable_choice_signal_t signal = {0};
+            taby_reusable_ui_read_choice_signal(&signal);
+            taby_ble_choice_signal_json(
+                json,
+                sizeof(json),
+                signal.signal,
+                taby_reusable_ui_choice_selection_name(signal.selection));
+            taby_ble_ok_reply(reply, sizeof(reply), "CHOICE_SIGNAL", json);
+            break;
+        }
+        case TABY_BLE_COMMAND_USB_ONLY: {
+            char word[40] = {0};
+            taby_ble_command_word(word, sizeof(word), command);
+            taby_ble_error_reply(reply, sizeof(reply), "unsupported_command", word);
+            att_error = BLE_ATT_ERR_VALUE_NOT_ALLOWED;
+            break;
+        }
+        default:
+            return -1;
+    }
+    if (reply[0] == '\0') {
+        taby_ble_error_reply(reply, sizeof(reply), "reply_unavailable", NULL);
+        att_error = BLE_ATT_ERR_UNLIKELY;
+    }
+    publish_event_payload(reply, true);
     return att_error;
 }
 
@@ -351,10 +444,36 @@ static int command_characteristic_access(
     }
     command_buffer[packet_len] = '\0';
 
+    /* The rest of what USB does (taby_ble_commands.h): reads answer here,
+       anything that changes the device goes through the command task. */
+    taby_ble_command_kind_t kind = taby_ble_command_kind(command_buffer);
+    int answered = answer_here(kind, command_buffer);
+    if (answered >= 0) {
+        return answered;
+    }
+    if (kind == TABY_BLE_COMMAND_EYE_MOTION || kind == TABY_BLE_COMMAND_SEASON ||
+        kind == TABY_BLE_COMMAND_VOICE_MOTION || kind == TABY_BLE_COMMAND_BLUETOOTH_OFF ||
+        (kind == TABY_BLE_COMMAND_BRIGHTNESS && strncmp(command_buffer, "BRIGHTNESS ", 11) != 0)) {
+        char event_payload[TABY_BLE_EVENT_PAYLOAD_SIZE] = {0};
+        uint8_t att_error = queue_command_job(
+            kind,
+            false,
+            false,
+            false,
+            0,
+            TABY_DISPLAY_ORIENTATION_MODE_LEFT,
+            command_buffer,
+            event_payload,
+            sizeof(event_payload));
+        publish_event_payload(event_payload, true);
+        return att_error;
+    }
+
     const char *reusable_ui_command = reusable_ui_command_from_command(command_buffer);
     if (reusable_ui_command) {
         char event_payload[TABY_BLE_EVENT_PAYLOAD_SIZE] = {0};
         uint8_t att_error = queue_command_job(
+            TABY_BLE_COMMAND_UI,
             true,
             false,
             false,
@@ -378,6 +497,7 @@ static int command_characteristic_access(
         }
 
         uint8_t att_error = queue_command_job(
+            TABY_BLE_COMMAND_DISPLAY,
             false,
             true,
             false,
@@ -424,6 +544,7 @@ static int command_characteristic_access(
         }
 
         uint8_t att_error = queue_command_job(
+            TABY_BLE_COMMAND_DISPLAY,
             false,
             false,
             true,
@@ -438,6 +559,7 @@ static int command_characteristic_access(
 
     char event_payload[TABY_BLE_EVENT_PAYLOAD_SIZE] = {0};
     uint8_t att_error = queue_command_job(
+        TABY_BLE_COMMAND_DISPLAY,
         false,
         false,
         false,
@@ -521,6 +643,207 @@ static int power_characteristic_access(
     return 0;
 }
 
+static size_t current_choice_payload(char *payload, size_t payload_size) {
+    taby_reusable_choice_signal_t signal = {0};
+    taby_reusable_ui_read_choice_signal(&signal);
+    return taby_ble_choice_payload(payload, payload_size, &signal);
+}
+
+static int choice_characteristic_access(
+    uint16_t conn_handle,
+    uint16_t attr_handle,
+    struct ble_gatt_access_ctxt *ctxt,
+    void *arg) {
+    (void)conn_handle;
+    (void)attr_handle;
+    (void)arg;
+
+    if (ctxt->op != BLE_GATT_ACCESS_OP_READ_CHR) {
+        return BLE_ATT_ERR_UNLIKELY;
+    }
+
+    char payload[TABY_BLE_CHOICE_PAYLOAD_SIZE];
+    size_t length = current_choice_payload(payload, sizeof(payload));
+    if (length == 0) {
+        return BLE_ATT_ERR_UNLIKELY;
+    }
+    if (os_mbuf_append(ctxt->om, payload, length) != 0) {
+        return BLE_ATT_ERR_INSUFFICIENT_RES;
+    }
+
+    return 0;
+}
+
+/* From the touch task (taby_reusable_ui_set_choice_listener): a new choice is
+   sent to a desktop that subscribed; one that reads 0006 instead sees it too. */
+static void notify_choice_changed(void) {
+    uint16_t conn_handle = s_connection_handle;
+    uint16_t value_handle = s_choice_value_handle;
+    if (!s_started || !s_choice_notify_enabled ||
+        conn_handle == BLE_HS_CONN_HANDLE_NONE || value_handle == 0) {
+        return;
+    }
+
+    char payload[TABY_BLE_CHOICE_PAYLOAD_SIZE];
+    size_t length = current_choice_payload(payload, sizeof(payload));
+    if (length == 0) {
+        return;
+    }
+    struct os_mbuf *om = ble_hs_mbuf_from_flat(payload, length);
+    if (!om) {
+        ESP_LOGW(TAG, "choice notify allocation failed");
+        return;
+    }
+    int rc = ble_gatts_notify_custom(conn_handle, value_handle, om);
+    if (rc != 0) {
+        ESP_LOGW(TAG, "choice notify failed rc=%d", rc);
+    }
+}
+
+static int info_characteristic_access(
+    uint16_t conn_handle,
+    uint16_t attr_handle,
+    struct ble_gatt_access_ctxt *ctxt,
+    void *arg) {
+    (void)conn_handle;
+    (void)attr_handle;
+    (void)arg;
+
+    if (ctxt->op != BLE_GATT_ACCESS_OP_READ_CHR) {
+        return BLE_ATT_ERR_UNLIKELY;
+    }
+
+    /* The same identity USB INFO reports as device_id. */
+    const taby_identity_t *identity = taby_identity_get();
+    char payload[TABY_BLE_INFO_PAYLOAD_SIZE];
+    size_t length = taby_ble_info_payload(
+        payload,
+        sizeof(payload),
+        identity ? identity->device_id : NULL,
+        taby_firmware_version());
+    if (length == 0) {
+        ESP_LOGW(TAG, "info payload unavailable");
+        return BLE_ATT_ERR_UNLIKELY;
+    }
+    if (os_mbuf_append(ctxt->om, payload, length) != 0) {
+        return BLE_ATT_ERR_INSUFFICIENT_RES;
+    }
+
+    return 0;
+}
+
+/* 0008: what this Taby can do, with USB INFO's facts and key names. */
+static int abilities_characteristic_access(
+    uint16_t conn_handle,
+    uint16_t attr_handle,
+    struct ble_gatt_access_ctxt *ctxt,
+    void *arg) {
+    (void)conn_handle;
+    (void)attr_handle;
+    (void)arg;
+
+    if (ctxt->op != BLE_GATT_ACCESS_OP_READ_CHR) {
+        return BLE_ATT_ERR_UNLIKELY;
+    }
+
+    const char *capabilities[TABY_USB_CAPABILITY_MAX];
+    const taby_identity_t *identity = taby_identity_get();
+    taby_ble_abilities_t abilities = {
+        .device_id = identity ? identity->device_id : NULL,
+        .firmware_version = taby_firmware_version(),
+        .assets_version = taby_assets_version(),
+        .hardware_target = taby_hardware_target(),
+        .display_shape = taby_display_shape(),
+        .capabilities = capabilities,
+        .capability_count = taby_usb_capability_names(capabilities, TABY_USB_CAPABILITY_MAX),
+    };
+    char payload[TABY_BLE_ABILITIES_SIZE];
+    size_t length = taby_ble_abilities_payload(payload, sizeof(payload), &abilities);
+    if (length == 0) {
+        ESP_LOGW(TAG, "abilities payload unavailable");
+        return BLE_ATT_ERR_UNLIKELY;
+    }
+    /* A long read asks again with an offset; NimBLE trims what was sent. */
+    if (os_mbuf_append(ctxt->om, payload, length) != 0) {
+        return BLE_ATT_ERR_INSUFFICIENT_RES;
+    }
+    return 0;
+}
+
+static size_t current_gesture_payload(char *payload, size_t payload_size, uint32_t *out_signal) {
+    board_amoled_1_64_gesture_state_t state = {0};
+    board_amoled_1_64_gesture_signal(&state);
+    if (out_signal) {
+        *out_signal = state.signal;
+    }
+    return taby_ble_gesture_json(payload, payload_size, state.signal, (unsigned)state.gesture);
+}
+
+/* 0009: the face's latest gesture, as GESTURE_SIGNAL. */
+static int gesture_characteristic_access(
+    uint16_t conn_handle,
+    uint16_t attr_handle,
+    struct ble_gatt_access_ctxt *ctxt,
+    void *arg) {
+    (void)conn_handle;
+    (void)attr_handle;
+    (void)arg;
+
+    if (ctxt->op != BLE_GATT_ACCESS_OP_READ_CHR) {
+        return BLE_ATT_ERR_UNLIKELY;
+    }
+
+    char payload[TABY_BLE_GESTURE_PAYLOAD_SIZE];
+    size_t length = current_gesture_payload(payload, sizeof(payload), NULL);
+    if (length == 0) {
+        return BLE_ATT_ERR_UNLIKELY;
+    }
+    if (os_mbuf_append(ctxt->om, payload, length) != 0) {
+        return BLE_ATT_ERR_INSUFFICIENT_RES;
+    }
+    return 0;
+}
+
+/* A subscribed desktop hears each new gesture without asking (every 40 ms
+   the count is looked at; a gesture held since before the subscription is
+   not news). */
+static void gesture_watch_task(void *param) {
+    (void)param;
+    uint32_t last_signal = 0;
+    bool primed = false;
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(40));
+        uint16_t conn_handle = s_connection_handle;
+        uint16_t value_handle = s_gesture_value_handle;
+        if (!s_started || !s_gesture_notify_enabled ||
+            conn_handle == BLE_HS_CONN_HANDLE_NONE || value_handle == 0) {
+            primed = false;
+            continue;
+        }
+        char payload[TABY_BLE_GESTURE_PAYLOAD_SIZE];
+        uint32_t signal = 0;
+        size_t length = current_gesture_payload(payload, sizeof(payload), &signal);
+        if (!primed) {
+            last_signal = signal;
+            primed = true;
+            continue;
+        }
+        if (length == 0 || signal == last_signal) {
+            continue;
+        }
+        last_signal = signal;
+        struct os_mbuf *om = ble_hs_mbuf_from_flat(payload, length);
+        if (!om) {
+            ESP_LOGW(TAG, "gesture notify allocation failed");
+            continue;
+        }
+        int rc = ble_gatts_notify_custom(conn_handle, value_handle, om);
+        if (rc != 0) {
+            ESP_LOGW(TAG, "gesture notify failed rc=%d", rc);
+        }
+    }
+}
+
 static const struct ble_gatt_svc_def k_gatt_services[] = {
     {
         .type = BLE_GATT_SVC_TYPE_PRIMARY,
@@ -549,6 +872,30 @@ static const struct ble_gatt_svc_def k_gatt_services[] = {
                 .access_cb = power_characteristic_access,
                 .flags = BLE_GATT_CHR_F_READ,
                 .val_handle = &s_power_value_handle,
+            },
+            {
+                .uuid = &k_taby_choice_characteristic_uuid.u,
+                .access_cb = choice_characteristic_access,
+                .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY,
+                .val_handle = &s_choice_value_handle,
+            },
+            {
+                .uuid = &k_taby_info_characteristic_uuid.u,
+                .access_cb = info_characteristic_access,
+                .flags = BLE_GATT_CHR_F_READ,
+                .val_handle = &s_info_value_handle,
+            },
+            {
+                .uuid = &k_taby_abilities_characteristic_uuid.u,
+                .access_cb = abilities_characteristic_access,
+                .flags = BLE_GATT_CHR_F_READ,
+                .val_handle = &s_abilities_value_handle,
+            },
+            {
+                .uuid = &k_taby_gesture_characteristic_uuid.u,
+                .access_cb = gesture_characteristic_access,
+                .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY,
+                .val_handle = &s_gesture_value_handle,
             },
             {0},
         },
@@ -589,6 +936,8 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
             if (event->connect.status == 0) {
                 s_connection_handle = event->connect.conn_handle;
                 s_notify_enabled = false;
+                s_choice_notify_enabled = false;
+                s_gesture_notify_enabled = false;
                 s_advertising = false;
                 publish_event_payload("READY", false);
                 clear_last_error();
@@ -610,8 +959,13 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
                 event->disconnect.reason);
             s_connection_handle = BLE_HS_CONN_HANDLE_NONE;
             s_notify_enabled = false;
+            s_choice_notify_enabled = false;
+            s_gesture_notify_enabled = false;
             s_advertising = false;
-            start_advertising();
+            /* Not after Bluetooth was turned off: the radio is on its way down. */
+            if (!s_bluetooth_off_pending) {
+                start_advertising();
+            }
             return 0;
         case BLE_GAP_EVENT_SUBSCRIBE:
             if (event->subscribe.attr_handle == s_event_value_handle) {
@@ -620,6 +974,12 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
                 if (s_notify_enabled) {
                     notify_last_event_payload();
                 }
+            } else if (event->subscribe.attr_handle == s_choice_value_handle) {
+                s_choice_notify_enabled = event->subscribe.cur_notify != 0;
+                ESP_LOGI(TAG, "choice subscription=%d", s_choice_notify_enabled ? 1 : 0);
+            } else if (event->subscribe.attr_handle == s_gesture_value_handle) {
+                s_gesture_notify_enabled = event->subscribe.cur_notify != 0;
+                ESP_LOGI(TAG, "gesture subscription=%d", s_gesture_notify_enabled ? 1 : 0);
             }
             return 0;
         case BLE_GAP_EVENT_CONN_UPDATE:
@@ -739,6 +1099,161 @@ static const taby_transport_display_hooks_t k_ble_display_hooks = {
     .clear = taby_runtime_clear_reusable_card,
 };
 
+/* What the Taby now holds, as USB's BRIGHTNESS? answers it. */
+static void write_brightness_reply(char *out, size_t out_size) {
+    char json[TABY_BLE_EVENT_PAYLOAD_SIZE] = {0};
+    taby_ble_brightness_json(
+        json,
+        sizeof(json),
+        (unsigned)board_amoled_1_64_brightness_percent(),
+        (unsigned)board_amoled_1_64_brightness_raw());
+    taby_ble_ok_reply(out, out_size, "BRIGHTNESS", json);
+}
+
+static void write_eye_motion_reply(char *out, size_t out_size) {
+    static const taby_eye_motion_t modes[] = {
+        TABY_EYE_MOTION_NORMAL, TABY_EYE_MOTION_CALM, TABY_EYE_MOTION_STILL,
+    };
+    const char *names[sizeof(modes) / sizeof(modes[0])];
+    for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); ++i) {
+        names[i] = taby_eye_motion_name(modes[i]);
+    }
+    char json[TABY_BLE_EVENT_PAYLOAD_SIZE] = {0};
+    taby_ble_eye_motion_json(
+        json,
+        sizeof(json),
+        taby_eye_motion_name(taby_runtime_eye_motion()),
+        names,
+        sizeof(names) / sizeof(names[0]));
+    taby_ble_ok_reply(out, out_size, "EYE_MOTION", json);
+}
+
+#if !TABY_HARDWARE_ROUND_1_32
+static void write_season_reply(char *out, size_t out_size) {
+    uint32_t seconds_left = 0;
+    taby_season_look_t look = taby_runtime_season(&seconds_left);
+    char json[TABY_BLE_EVENT_PAYLOAD_SIZE] = {0};
+    taby_ble_season_json(
+        json,
+        sizeof(json),
+        look == TABY_SEASON_OFF ? "off" : "christmas",
+        taby_season_look_name(look),
+        seconds_left,
+        TABY_SEASON_MAX_SECONDS);
+    taby_ble_ok_reply(out, out_size, "SEASON", json);
+}
+#endif
+
+/* Bluetooth off, after the reply that says so has gone out: the link ends,
+   advertising stops and the radio shuts down; USB stays the default. */
+static void bluetooth_off_task(void *param) {
+    (void)param;
+    vTaskDelay(pdMS_TO_TICKS(400));
+    esp_err_t err = taby_onboarding_bluetooth_off();
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "bluetooth off failed err=%s", esp_err_to_name(err));
+    }
+    s_bluetooth_off_pending = false;
+    vTaskDelete(NULL);
+}
+
+static void fail_job(taby_ble_command_job_t *job, const char *reason, const char *detail, uint8_t att_error) {
+    taby_ble_error_reply(job->event_payload, sizeof(job->event_payload), reason, detail);
+    job->att_error = att_error;
+}
+
+/* The commands of the full contract that change the device. */
+static bool run_contract_job(taby_ble_command_job_t *job) {
+    switch (job->kind) {
+        case TABY_BLE_COMMAND_BRIGHTNESS:
+            write_brightness_reply(job->event_payload, sizeof(job->event_payload));
+            job->att_error = 0;
+            return true;
+        case TABY_BLE_COMMAND_EYE_MOTION: {
+            taby_eye_motion_t mode = TABY_EYE_MOTION_DEFAULT;
+            switch (taby_eye_motion_parse_command(job->command_text, &mode)) {
+                case TABY_EYE_MOTION_COMMAND_SET:
+                    if (!taby_runtime_set_eye_motion(mode)) {
+                        fail_job(job, "eye_motion_set_failed", NULL, BLE_ATT_ERR_UNLIKELY);
+                        return true;
+                    }
+                    /* Answered with what it now holds. */
+                    write_eye_motion_reply(job->event_payload, sizeof(job->event_payload));
+                    job->att_error = 0;
+                    return true;
+                case TABY_EYE_MOTION_COMMAND_QUERY:
+                    write_eye_motion_reply(job->event_payload, sizeof(job->event_payload));
+                    job->att_error = 0;
+                    return true;
+                case TABY_EYE_MOTION_COMMAND_INVALID:
+                case TABY_EYE_MOTION_COMMAND_NONE:
+                default:
+                    fail_job(job, "eye_motion_invalid_value", NULL, BLE_ATT_ERR_VALUE_NOT_ALLOWED);
+                    return true;
+            }
+        }
+        case TABY_BLE_COMMAND_SEASON: {
+#if TABY_HARDWARE_ROUND_1_32
+            fail_job(job, "unsupported_command", "SEASON", BLE_ATT_ERR_VALUE_NOT_ALLOWED);
+            return true;
+#else
+            taby_season_look_t look = TABY_SEASON_OFF;
+            uint32_t seconds = 0;
+            switch (taby_season_parse_command(job->command_text, &look, &seconds)) {
+                case TABY_SEASON_COMMAND_SET:
+                    taby_runtime_set_season(look, seconds);
+                    break;
+                case TABY_SEASON_COMMAND_OFF:
+                    taby_runtime_set_season(TABY_SEASON_OFF, 0);
+                    break;
+                case TABY_SEASON_COMMAND_QUERY:
+                    break;
+                case TABY_SEASON_COMMAND_INVALID:
+                case TABY_SEASON_COMMAND_NONE:
+                default:
+                    fail_job(job, "season_invalid_value", NULL, BLE_ATT_ERR_VALUE_NOT_ALLOWED);
+                    return true;
+            }
+            write_season_reply(job->event_payload, sizeof(job->event_payload));
+            job->att_error = 0;
+            return true;
+#endif
+        }
+        case TABY_BLE_COMMAND_VOICE_MOTION:
+            /* As USB answers it; a run every second is not logged. */
+            if (!taby_live_talk_offered()) {
+                fail_job(job, "unsupported_command", "VOICE_MOTION", BLE_ATT_ERR_VALUE_NOT_ALLOWED);
+            } else if (!taby_live_talk_ready()) {
+                fail_job(job, "runtime_unavailable", "VOICE_MOTION", BLE_ATT_ERR_UNLIKELY);
+            } else if (taby_live_talk_voice_motion(job->command_text + 13)) {
+                taby_ble_ok_reply(job->event_payload, sizeof(job->event_payload), "VOICE_MOTION", NULL);
+                job->att_error = 0;
+            } else {
+                fail_job(job, "voice_motion_invalid", NULL, BLE_ATT_ERR_VALUE_NOT_ALLOWED);
+            }
+            return true;
+        case TABY_BLE_COMMAND_BLUETOOTH_OFF:
+            /* Saved before the reply, so a restart in between comes back on USB. */
+            if (taby_onboarding_persist_transport_choice(TABY_TRANSPORT_PREF_USB) != ESP_OK) {
+                fail_job(job, "transport_default_failed", NULL, BLE_ATT_ERR_UNLIKELY);
+                return true;
+            }
+            taby_ble_ok_reply(job->event_payload, sizeof(job->event_payload), "TRANSPORT_DEFAULT", NULL);
+            job->att_error = 0;
+            if (!s_bluetooth_off_pending) {
+                s_bluetooth_off_pending = true;
+                if (xTaskCreate(bluetooth_off_task, "taby_ble_off", 3072, NULL, 4, NULL) != pdPASS) {
+                    s_bluetooth_off_pending = false;
+                    ESP_LOGW(TAG, "bluetooth off task create failed");
+                }
+            }
+            ESP_LOGI(TAG, "bluetooth off requested over bluetooth");
+            return true;
+        default:
+            return false;
+    }
+}
+
 static void ble_command_task(void *param) {
     (void)param;
 
@@ -748,7 +1263,9 @@ static void ble_command_task(void *param) {
             continue;
         }
 
-        if (job->is_ui_command) {
+        if (run_contract_job(job)) {
+            /* Answered (taby_ble_commands.h). */
+        } else if (job->is_ui_command) {
             char ui_error[96] = {0};
             if (!taby_reusable_preview_render_ui_command(job->command_text, ui_error, sizeof(ui_error))) {
                 snprintf(
@@ -772,11 +1289,7 @@ static void ble_command_task(void *param) {
                 snprintf(job->event_payload, sizeof(job->event_payload), "%s", "ERR brightness_set_failed");
                 job->att_error = BLE_ATT_ERR_UNLIKELY;
             } else {
-                snprintf(
-                    job->event_payload,
-                    sizeof(job->event_payload),
-                    "OK BRIGHTNESS %u",
-                    (unsigned int)job->brightness_percent);
+                write_brightness_reply(job->event_payload, sizeof(job->event_payload));
                 job->att_error = 0;
                 ESP_LOGI(TAG, "ble brightness command applied raw=%s", job->command_text);
             }
@@ -947,8 +1460,16 @@ esp_err_t taby_ble_transport_init(const taby_identity_t *identity) {
         }
     }
 
+    if (!s_gesture_task_handle &&
+        xTaskCreate(gesture_watch_task, "taby_ble_gesture", 3072, NULL, 3, &s_gesture_task_handle) != pdPASS) {
+        /* Reads of 0009 still work; only the notify is missing. */
+        s_gesture_task_handle = NULL;
+        ESP_LOGW(TAG, "gesture watch task create failed");
+    }
+
     nimble_port_freertos_init(ble_host_task);
     s_started = true;
+    taby_reusable_ui_set_choice_listener(notify_choice_changed);
     clear_last_error();
     ESP_LOGI(TAG, "nimble transport ready name=%s", s_device_name);
     return ESP_OK;
@@ -965,6 +1486,14 @@ esp_err_t taby_ble_transport_shutdown(void) {
         bt_controller_status_for_log(),
         (uint32_t)esp_get_free_heap_size(),
         (uint32_t)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+
+    /* The disconnect this causes must not start advertising again. */
+    s_bluetooth_off_pending = true;
+
+    /* No choice notify may start while NimBLE stops. */
+    taby_reusable_ui_set_choice_listener(NULL);
+    s_choice_notify_enabled = false;
+    s_gesture_notify_enabled = false;
 
     if (s_advertising) {
         int adv_stop_rc = ble_gap_adv_stop();
@@ -984,6 +1513,7 @@ esp_err_t taby_ble_transport_shutdown(void) {
         int stop_rc = nimble_port_stop();
         if (stop_rc != 0) {
             ESP_LOGE(TAG, "nimble_port_stop failed rc=%d", stop_rc);
+            s_bluetooth_off_pending = false;
             return ESP_FAIL;
         }
     }
@@ -995,6 +1525,7 @@ esp_err_t taby_ble_transport_shutdown(void) {
 
     reset_transport_runtime_state();
     clear_last_error();
+    s_bluetooth_off_pending = false;
 
     ESP_LOGI(
         TAG,
@@ -1030,7 +1561,19 @@ bool taby_ble_transport_is_connected(void) {
 }
 
 const char *taby_ble_transport_device_name(void) {
+    /* The name it advertises, said the same before Bluetooth was ever on. */
+    if (!s_started) {
+        build_device_name(taby_identity_get());
+    }
     return s_device_name;
+}
+
+uint16_t taby_ble_transport_mtu(void) {
+    uint16_t conn_handle = s_connection_handle;
+    if (!s_started || conn_handle == BLE_HS_CONN_HANDLE_NONE) {
+        return 0;
+    }
+    return ble_att_mtu(conn_handle);
 }
 
 const char *taby_ble_transport_last_error(void) {

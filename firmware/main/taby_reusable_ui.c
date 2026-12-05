@@ -46,6 +46,7 @@ static uint16_t s_touch_last_x = 0;
 static uint16_t s_touch_last_y = 0;
 static taby_reusable_choice_signal_t s_choice_signal = {0};
 static portMUX_TYPE s_choice_signal_lock = portMUX_INITIALIZER_UNLOCKED;
+static volatile taby_reusable_choice_listener_t s_choice_listener = NULL;
 static lv_timer_t *s_text_effect_timer = NULL;
 static lv_timer_t *s_text_effect_stop_timer = NULL;
 static lv_timer_t *s_animation_on_show_timer = NULL;
@@ -513,6 +514,11 @@ static void publish_choice_signal(taby_reusable_choice_selection_t selection) {
     s_choice_signal.signal += 1U;
     s_choice_signal.selection = selection;
     taskEXIT_CRITICAL(&s_choice_signal_lock);
+
+    taby_reusable_choice_listener_t listener = s_choice_listener;
+    if (listener) {
+        listener();
+    }
 }
 
 static void clear_choice_signal_selection(void) {
@@ -2703,6 +2709,10 @@ void taby_reusable_ui_read_choice_signal(taby_reusable_choice_signal_t *signal) 
     taskENTER_CRITICAL(&s_choice_signal_lock);
     *signal = s_choice_signal;
     taskEXIT_CRITICAL(&s_choice_signal_lock);
+}
+
+void taby_reusable_ui_set_choice_listener(taby_reusable_choice_listener_t listener) {
+    s_choice_listener = listener;
 }
 
 const char *taby_reusable_ui_choice_selection_name(taby_reusable_choice_selection_t selection) {

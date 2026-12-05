@@ -319,6 +319,7 @@ static void add_common_info_fields(cJSON *root, bool include_setup_ap_password) 
     cJSON_AddBoolToObject(root, "bluetooth_connected", taby_ble_transport_is_connected());
     add_string_or_empty(root, "bluetooth_name", taby_ble_transport_device_name());
     add_string_or_empty(root, "bluetooth_error", taby_ble_transport_last_error());
+    cJSON_AddNumberToObject(root, "bluetooth_mtu", taby_ble_transport_mtu());
     cJSON_AddNumberToObject(root, "power_voltage_mv", power.valid ? power.power_voltage_mv : 0);
     cJSON_AddNumberToObject(root, "battery_percent", power.valid ? power.battery_percent : -1);
     cJSON_AddBoolToObject(root, "external_power", power.valid && power.external_power);
@@ -482,42 +483,69 @@ static void add_usb_recent_events(cJSON *root) {
     cJSON_AddItemToObject(root, "recent_usb_events", events);
 }
 
+size_t taby_usb_capability_names(const char **names, size_t max) {
+    size_t count = 0;
+#define TABY_CAPABILITY(name) \
+    do {                        \
+        if (count < max) {      \
+            names[count++] = (name); \
+        }                       \
+    } while (0)
+
+    TABY_CAPABILITY("info");
+    TABY_CAPABILITY("diag");
+    TABY_CAPABILITY("logs");
+    TABY_CAPABILITY("brightness");
+    TABY_CAPABILITY("display_orientation");
+    if (board_amoled_1_64_display_orientation_auto_supported()) {
+        TABY_CAPABILITY("display_orientation_auto");
+    }
+    TABY_CAPABILITY("transport_default");
+    TABY_CAPABILITY("reusable_ui");
+    /* Touch has worked since before anything asked for it, and was missing
+       from this list; gesture is new. The desktop reads this rather than
+       probing and remembering a rejection. */
+    TABY_CAPABILITY("touch");
+    TABY_CAPABILITY("gesture");
+    TABY_CAPABILITY("wifi_setup");
+    /* An animation this board lacks is ignored and answered
+       "TABY:OK <STATE> unsupported_animation <id>", and CLEAR dismisses a card. */
+    TABY_CAPABILITY("unsupported_animation");
+    TABY_CAPABILITY("clear");
+    /* EYE_MOTION normal|calm|still, kept across restarts (1.2.0). */
+    TABY_CAPABILITY("eye_motion");
+#if !TABY_HARDWARE_ROUND_1_32
+    /* SEASON christmas hat|lights <seconds> / off: the Christmas rest (1.4.1),
+       kept across restarts and the hat when never told (1.4.3). */
+    TABY_CAPABILITY("season");
+#endif
+    /* VOICE_MOTION: Taby talks live, wearing the app's mouth motion. */
+    if (taby_live_talk_offered()) {
+        TABY_CAPABILITY("voice_motion");
+    }
+    /* Bluetooth the desktop can finish (1.4.4): the GATT service also serves
+       0006, the choice state, 0007, protocol 2 identity (taby_ble_payload.h),
+       0008, what it can do, and 0009, gestures; the command path takes what
+       USB takes (taby_ble_commands.h). */
+    TABY_CAPABILITY("bluetooth_v2");
+    /* TRANSPORT_DEFAULT usb turns Bluetooth off at once, no card, no restart
+       (1.4.4): what the app's Forget sends. Before, the radio stayed on and
+       "OPEN TABY / USB-C" waited for a restart. */
+    TABY_CAPABILITY("bluetooth_off");
+#undef TABY_CAPABILITY
+    return count;
+}
+
 static void add_usb_capabilities(cJSON *root) {
     cJSON *capabilities = cJSON_CreateArray();
     if (!capabilities) {
         return;
     }
 
-    cJSON_AddItemToArray(capabilities, cJSON_CreateString("info"));
-    cJSON_AddItemToArray(capabilities, cJSON_CreateString("diag"));
-    cJSON_AddItemToArray(capabilities, cJSON_CreateString("logs"));
-    cJSON_AddItemToArray(capabilities, cJSON_CreateString("brightness"));
-    cJSON_AddItemToArray(capabilities, cJSON_CreateString("display_orientation"));
-    if (board_amoled_1_64_display_orientation_auto_supported()) {
-        cJSON_AddItemToArray(capabilities, cJSON_CreateString("display_orientation_auto"));
-    }
-    cJSON_AddItemToArray(capabilities, cJSON_CreateString("transport_default"));
-    cJSON_AddItemToArray(capabilities, cJSON_CreateString("reusable_ui"));
-    /* Touch has worked since before anything asked for it, and was missing
-       from this list; gesture is new. The desktop reads this rather than
-       probing and remembering a rejection. */
-    cJSON_AddItemToArray(capabilities, cJSON_CreateString("touch"));
-    cJSON_AddItemToArray(capabilities, cJSON_CreateString("gesture"));
-    cJSON_AddItemToArray(capabilities, cJSON_CreateString("wifi_setup"));
-    /* An animation this board lacks is ignored and answered
-       "TABY:OK <STATE> unsupported_animation <id>", and CLEAR dismisses a card. */
-    cJSON_AddItemToArray(capabilities, cJSON_CreateString("unsupported_animation"));
-    cJSON_AddItemToArray(capabilities, cJSON_CreateString("clear"));
-    /* EYE_MOTION normal|calm|still, kept across restarts (1.2.0). */
-    cJSON_AddItemToArray(capabilities, cJSON_CreateString("eye_motion"));
-#if !TABY_HARDWARE_ROUND_1_32
-    /* SEASON christmas hat|lights <seconds> / off: the Christmas rest (1.4.1),
-       kept across restarts and the hat when never told (1.4.3). */
-    cJSON_AddItemToArray(capabilities, cJSON_CreateString("season"));
-#endif
-    /* VOICE_MOTION: Taby talks live, wearing the app's mouth motion. */
-    if (taby_live_talk_offered()) {
-        cJSON_AddItemToArray(capabilities, cJSON_CreateString("voice_motion"));
+    const char *names[TABY_USB_CAPABILITY_MAX];
+    size_t count = taby_usb_capability_names(names, TABY_USB_CAPABILITY_MAX);
+    for (size_t i = 0; i < count; ++i) {
+        cJSON_AddItemToArray(capabilities, cJSON_CreateString(names[i]));
     }
     cJSON_AddItemToObject(root, "capabilities", capabilities);
 }
