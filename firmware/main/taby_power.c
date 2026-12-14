@@ -13,7 +13,11 @@
 
 static const char *TAG = "taby_power";
 
+#if defined(TABY_HARDWARE_LCD_1_46) && TABY_HARDWARE_LCD_1_46
+#define TABY_POWER_ADC_CHANNEL ADC_CHANNEL_7 /* GPIO8, 1:3 divider */
+#else
 #define TABY_POWER_ADC_CHANNEL ADC_CHANNEL_3
+#endif
 #define TABY_POWER_SAMPLE_MULTIPLIER 3
 #define TABY_POWER_CACHE_TTL_US (30LL * 1000LL * 1000LL)
 // A 1S LiPo should not sit above the charge CV range on its own. Treat higher

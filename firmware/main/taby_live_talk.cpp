@@ -466,7 +466,7 @@ void drawFrame(Live &live, const plutovg_matrix_t &placement, Box &previous,
 
 extern "C" void taby_live_talk_start(void)
 {
-#if defined(TABY_HARDWARE_ROUND_1_32)
+#if defined(TABY_HARDWARE_ROUND_1_32) || defined(TABY_HARDWARE_LCD_1_46)
   // The character is drawn for the 1.64's 280 x 456 panel. The round board
   // keeps its GIFs and does not list voice_motion.
   return;

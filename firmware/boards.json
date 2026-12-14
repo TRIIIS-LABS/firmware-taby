@@ -18,5 +18,15 @@
     "height": 466,
     "sdkconfig": "targets/round-1.32/sdkconfig.defaults",
     "partitions": "targets/round-1.32/partitions.csv"
+  },
+  "lcd-1.46": {
+    "name": "Waveshare ESP32-S3-Touch-LCD-1.46",
+    "revision": "original",
+    "chip": "esp32s3",
+    "flash_size_mb": 16,
+    "width": 412,
+    "height": 412,
+    "sdkconfig": "targets/lcd-1.46/sdkconfig.defaults",
+    "partitions": "partitions.csv"
   }
 }

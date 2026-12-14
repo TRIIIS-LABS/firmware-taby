@@ -23,7 +23,9 @@ const char *taby_product_name(void) {
 }
 
 const char *taby_hardware_target(void) {
-#if defined(TABY_HARDWARE_ROUND_1_32) && TABY_HARDWARE_ROUND_1_32
+#if defined(TABY_HARDWARE_LCD_1_46) && TABY_HARDWARE_LCD_1_46
+    return "lcd-1.46";
+#elif defined(TABY_HARDWARE_ROUND_1_32) && TABY_HARDWARE_ROUND_1_32
     return "round-1.32";
 #else
     return "amoled-1.64";
@@ -31,7 +33,9 @@ const char *taby_hardware_target(void) {
 }
 
 const char *taby_display_shape(void) {
-#if defined(TABY_HARDWARE_ROUND_1_32) && TABY_HARDWARE_ROUND_1_32
+#if defined(TABY_HARDWARE_LCD_1_46) && TABY_HARDWARE_LCD_1_46
+    return "round";
+#elif defined(TABY_HARDWARE_ROUND_1_32) && TABY_HARDWARE_ROUND_1_32
     return "round";
 #else
     return "rectangle";
@@ -39,7 +43,9 @@ const char *taby_display_shape(void) {
 }
 
 unsigned int taby_display_width(void) {
-#if defined(TABY_HARDWARE_ROUND_1_32) && TABY_HARDWARE_ROUND_1_32
+#if defined(TABY_HARDWARE_LCD_1_46) && TABY_HARDWARE_LCD_1_46
+    return 412U;
+#elif defined(TABY_HARDWARE_ROUND_1_32) && TABY_HARDWARE_ROUND_1_32
     return 466U;
 #else
     return 280U;
@@ -47,7 +53,9 @@ unsigned int taby_display_width(void) {
 }
 
 unsigned int taby_display_height(void) {
-#if defined(TABY_HARDWARE_ROUND_1_32) && TABY_HARDWARE_ROUND_1_32
+#if defined(TABY_HARDWARE_LCD_1_46) && TABY_HARDWARE_LCD_1_46
+    return 412U;
+#elif defined(TABY_HARDWARE_ROUND_1_32) && TABY_HARDWARE_ROUND_1_32
     return 466U;
 #else
     return 456U;
