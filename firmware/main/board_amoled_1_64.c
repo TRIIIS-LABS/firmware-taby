@@ -16,11 +16,13 @@
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_sh8601.h"
 #include "esp_log.h"
+#include "esp_rom_gpio.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "nvs.h"
+#include "soc/spi_periph.h"
 #include "taby_touch_start.h"
 
 static const char *TAG = "board_1_64";
@@ -45,7 +47,17 @@ static const char *TAG = "board_1_64";
 #define DISP_DRAW_BUF_LINES 30
 #define BOARD_MODEL_LOG "Round 1.32 AMOLED"
 #else
+/* Waveshare's 1.64 comes in two revisions that swap two pins (1.4.5):
+   V1 wires the panel's chip select to GPIO9 and the QMI8658's INT1 to GPIO46;
+   V1.1, the revision Waveshare ships now, wires them the other way round.
+   The firmware can read nothing that tells the two apart, so one image
+   drives the same chip-select signal on both pins. The pin that is not chip
+   select on a given board is the IMU's INT1, which the QMI8658A leaves high-Z
+   (its reset default, kept by QMI8658_CTRL1_VALUE below; the IMU is set up
+   before the panel), so driving it fights nothing. V1 behaves as before:
+   GPIO9 is still the pin the SPI driver owns. */
 #define PIN_NUM_LCD_CS GPIO_NUM_9
+#define PIN_NUM_LCD_CS_V1_1 GPIO_NUM_46
 #define PIN_NUM_LCD_PCLK GPIO_NUM_10
 #define PIN_NUM_LCD_DATA0 GPIO_NUM_11
 #define PIN_NUM_LCD_DATA1 GPIO_NUM_12
@@ -99,6 +111,15 @@ static const char *TAG = "board_1_64";
 #define QMI8658_REG_ACCEL_X_L 0x35U
 #define QMI8658_WHO_AM_I_VALUE 0x05U
 #define QMI8658_CTRL1_AUTO_INCREMENT_LITTLE_ENDIAN 0x40U
+/* QMI8658A datasheet, CTRL1 bits 3 and 4: 0 keeps INT1 / INT2 high-Z, 1 makes
+   the pin a push-pull output. */
+#define QMI8658_CTRL1_INT1_ENABLE 0x08U
+#define QMI8658_CTRL1_INT2_ENABLE 0x10U
+#define QMI8658_CTRL1_VALUE QMI8658_CTRL1_AUTO_INCREMENT_LITTLE_ENDIAN
+_Static_assert(
+    (QMI8658_CTRL1_VALUE & (QMI8658_CTRL1_INT1_ENABLE | QMI8658_CTRL1_INT2_ENABLE)) == 0,
+    "INT1 shares a pin with the mirrored LCD chip select (GPIO46 on V1, GPIO9 on V1.1): "
+    "the IMU's interrupt pins must stay high-Z");
 #define QMI8658_CTRL2_ACCEL_2G_LOW_POWER_21HZ 0x0DU
 #define QMI8658_CTRL5_ACCEL_LPF_MODE_3 0x07U
 #define QMI8658_CTRL7_ACCEL_ONLY 0x01U
@@ -599,7 +620,7 @@ static esp_err_t board_orientation_imu_init(void) {
     }
 
     const uint8_t disabled = 0;
-    const uint8_t ctrl1 = QMI8658_CTRL1_AUTO_INCREMENT_LITTLE_ENDIAN;
+    const uint8_t ctrl1 = QMI8658_CTRL1_VALUE;
     const uint8_t ctrl2 = QMI8658_CTRL2_ACCEL_2G_LOW_POWER_21HZ;
     const uint8_t ctrl3 = 0;
     const uint8_t ctrl5 = QMI8658_CTRL5_ACCEL_LPF_MODE_3;
@@ -1482,6 +1503,38 @@ const char *board_amoled_1_64_orientation_imu_state_name(
     }
 }
 
+#if !TABY_HARDWARE_ROUND_1_32
+/* Puts the panel's chip select on V1.1's pin too (see PIN_NUM_LCD_CS_V1_1).
+   Runs once the panel IO owns PIN_NUM_LCD_CS and before anything is sent to
+   the panel. The bus was initialised just before and the panel is its only
+   device, so the SPI driver gave it chip-select line 0. The GPIO matrix lets
+   one peripheral output drive any number of pads; this is the same call the
+   SPI driver made for GPIO9. The pad starts high (deselected) with its
+   reset-time pull-down off, then follows the SPI peripheral's chip select. */
+static esp_err_t board_lcd_cs_on_both_revisions(void) {
+    const gpio_config_t config = {
+        .pin_bit_mask = 1ULL << PIN_NUM_LCD_CS_V1_1,
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    ESP_RETURN_ON_ERROR(gpio_set_level(PIN_NUM_LCD_CS_V1_1, 1), TAG, "lcd cs level failed");
+    ESP_RETURN_ON_ERROR(gpio_config(&config), TAG, "lcd cs gpio config failed");
+    esp_rom_gpio_connect_out_signal(
+        PIN_NUM_LCD_CS_V1_1,
+        spi_periph_signal[LCD_HOST].spics_out[0],
+        false,
+        false);
+    ESP_LOGI(
+        TAG,
+        "LCD chip select on GPIO%d (1.64 V1) and GPIO%d (1.64 V1.1)",
+        (int)PIN_NUM_LCD_CS,
+        (int)PIN_NUM_LCD_CS_V1_1);
+    return ESP_OK;
+}
+#endif
+
 esp_err_t board_amoled_1_64_init(void) {
     if (s_display) {
         return ESP_OK;
@@ -1554,6 +1607,15 @@ esp_err_t board_amoled_1_64_init(void) {
         TAG,
         "esp_lcd_new_panel_io_spi failed");
     s_panel_io_handle = io_handle;
+#if !TABY_HARDWARE_ROUND_1_32
+    // A V1 board does not need the second pin, so a failure here never ends
+    // its start; a V1.1 board would stay dark, as it did before 1.4.5.
+    esp_err_t cs_err = board_lcd_cs_on_both_revisions();
+    if (cs_err != ESP_OK) {
+        ESP_LOGW(TAG, "LCD chip select stays on GPIO%d only (1.64 V1): %s",
+                 (int)PIN_NUM_LCD_CS, esp_err_to_name(cs_err));
+    }
+#endif
 
     const esp_lcd_panel_dev_config_t panel_config = {
         .reset_gpio_num = PIN_NUM_LCD_RST,

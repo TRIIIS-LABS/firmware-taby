@@ -77,6 +77,30 @@ def check_assets(board):
     print(f"{board}: {len(index)} animations, icons, catalog hashes and partition layout verified")
 
 
+def firmware_version():
+    source = (ROOT / "firmware/main/taby_build_info.c").read_text()
+    return re.search(r'TABY_FIRMWARE_VERSION = "(\d+\.\d+\.\d+)"', source)[1]
+
+
+def check_pcb_revisions():
+    """Each board maps its PCB revisions to the first firmware that drives
+    them; a bundle lists them all, so none may name a later firmware than this
+    source, and the revision a board is filed under is one of them."""
+    current = tuple(map(int, firmware_version().split(".")))
+    for board, profile in BOARDS.items():
+        revisions = profile.get("pcb_revisions")
+        if not isinstance(revisions, dict) or profile["revision"] not in revisions:
+            raise ValueError(f"{board}: pcb_revisions must include its revision {profile['revision']}")
+        for revision, first in revisions.items():
+            if first is None:
+                continue
+            if not re.fullmatch(r"\d+\.\d+\.\d+", str(first)):
+                raise ValueError(f"{board}: {revision} needs a firmware version or null")
+            if tuple(map(int, first.split("."))) > current:
+                raise ValueError(f"{board}: {revision} needs firmware {first}; this source is {firmware_version()}")
+    print("boards: PCB revisions verified")
+
+
 def check_hardware_catalog():
     catalog = json.loads((ROOT / "hardware/catalog.json").read_text())
     if catalog.get("schema") != "taby-hardware-v1":
@@ -119,4 +143,5 @@ if __name__ == "__main__":
         raise ValueError(f"Could not read the animation table in {ASSET_TABLE.name}")
     for board in BOARDS:
         check_assets(board)
+    check_pcb_revisions()
     check_hardware_catalog()

@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from common import BOARDS, allowed_images, load_bundle
+from common import BOARDS, allowed_images, load_bundle, pcb_revisions
 from install import flash_command, verify_info
 
 
@@ -47,6 +47,21 @@ class BundleTests(unittest.TestCase):
         self.save()
         with self.assertRaises(ValueError):
             load_bundle(self.root, self.board)
+
+    def test_a_bundle_without_a_revision_list_runs_on_its_own_revision_only(self):
+        # Every 1.64 bundle before 1.4.5: V1 only, a V1.1 screen stays black.
+        manifest, _ = load_bundle(self.root, self.board)
+        self.assertEqual(pcb_revisions(manifest), ["original"])
+        self.assertEqual(pcb_revisions({"revision": "V1"}), ["V1"])
+
+    def test_a_bundle_lists_the_revisions_it_runs_on(self):
+        self.assertEqual(pcb_revisions({"revision": "V1", "pcb_revisions": ["V1", "V1.1"]}), ["V1", "V1.1"])
+        for listed in ([], ["other"], "original", ["original", "original"], ["original", ""]):
+            with self.subTest(listed=listed):
+                self.manifest["pcb_revisions"] = listed
+                self.save()
+                with self.assertRaises(ValueError):
+                    load_bundle(self.root, self.board)
 
     def test_corrupt_binary_is_rejected(self):
         (self.root / "firmware.bin").write_bytes(b"corrupt")

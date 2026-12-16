@@ -71,6 +71,24 @@ def allowed_images(board):
     }
 
 
+def pcb_revisions(manifest):
+    """The PCB revisions a bundle's images run on.
+
+    `revision` is the one a board target is filed under (bundles, cases).
+    A bundle made before `pcb_revisions` existed runs on that one only: a 1.64
+    bundle older than 1.4.5 lights V1 and leaves a V1.1 screen black.
+    """
+    revisions = manifest.get("pcb_revisions")
+    if revisions is None:
+        return [manifest["revision"]]
+    if (not isinstance(revisions, list) or not revisions
+            or not all(isinstance(item, str) and item for item in revisions)
+            or len(set(revisions)) != len(revisions)
+            or manifest.get("revision") not in revisions):
+        raise ValueError("Release pcb_revisions must list distinct revisions, including its own revision")
+    return list(revisions)
+
+
 def load_bundle(directory, board):
     directory = Path(directory).resolve()
     manifest = json.loads((directory / "manifest.json").read_text())
@@ -82,6 +100,7 @@ def load_bundle(directory, board):
                           ("revision", profile["revision"])):
         if manifest.get(key) != expected:
             raise ValueError(f"Release {key} does not match selected board")
+    pcb_revisions(manifest)
     for key in ("firmware_version", "assets_version"):
         if not isinstance(manifest.get(key), str) or not manifest[key]:
             raise ValueError(f"Missing {key}")

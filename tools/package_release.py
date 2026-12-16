@@ -74,7 +74,8 @@ def package(board, build, output):
         raise ValueError("Application metadata does not match the reported firmware version; rebuild")
     assets = json.loads((ROOT / "assets" / board / "manifest.json").read_text())
     manifest = {"schema": "taby-install-v1", "board": board,
-                "revision": profile["revision"], "chip": "esp32s3",
+                "revision": profile["revision"],
+                "pcb_revisions": list(profile["pcb_revisions"]), "chip": "esp32s3",
                 "flash_size_mb": profile["flash_size_mb"],
                 "firmware_version": version, "assets_version": assets["version"],
                 "source_sha256": stamp["source_sha256"],

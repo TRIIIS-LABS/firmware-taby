@@ -1,7 +1,8 @@
 {
   "amoled-1.64": {
-    "name": "Waveshare ESP32-S3-Touch-AMOLED-1.64 (V1)",
+    "name": "Waveshare ESP32-S3-Touch-AMOLED-1.64 (V1 and V1.1)",
     "revision": "V1",
+    "pcb_revisions": {"V1": null, "V1.1": "1.4.5"},
     "chip": "esp32s3",
     "flash_size_mb": 16,
     "width": 280,
@@ -12,6 +13,7 @@
   "round-1.32": {
     "name": "Waveshare ESP32-S3-Touch-AMOLED-1.32",
     "revision": "original",
+    "pcb_revisions": {"original": null},
     "chip": "esp32s3",
     "flash_size_mb": 8,
     "width": 466,

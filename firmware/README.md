@@ -272,8 +272,11 @@ The supported first-party integration is in the Taby app.
 5. Verify a fresh build, USB install/recovery, display, touch, and app commands on
    real hardware. Record results in the PR before adding it to supported displays.
 
-Do not infer board support from screen size or the ESP32 chip alone. Waveshare
-1.64 V2 needs its own reviewed pin mapping and hardware tests.
+Do not infer board support from screen size or the ESP32 chip alone. Waveshare's
+1.64 V1.1 swaps the V1's LCD chip select (GPIO9) and IMU INT1 (GPIO46); since
+1.4.5 the `amoled-1.64` target drives the chip-select signal on both pins, which
+is safe because the QMI8658A keeps INT1 high-Z (see `main/board_amoled_1_64.c`).
+Any other revision needs its own reviewed pin mapping and hardware tests.
 
 ## Assets and contributions
 
