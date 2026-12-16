@@ -21,13 +21,29 @@ and can install the complete release directly on a supported new board.
 
 | Board argument | Exact hardware | Flash |
 | --- | --- | --- |
-| `amoled-1.64` | Waveshare ESP32-S3-Touch-AMOLED-1.64 **V1** | 16 MB |
+| `amoled-1.64` | Waveshare ESP32-S3-Touch-AMOLED-1.64 **V1 or V1.1** (V1.1 from firmware 1.4.5) | 16 MB |
 | `round-1.32` | Waveshare ESP32-S3-Touch-AMOLED-1.32 | 8 MB |
 
 **An ESP32-S3 chip ID or USB VID/PID cannot identify the display or PCB revision.**
-The 1.64 V2 is unsupported. Do not use a 1.64 image on the round board or patch
-pins during an ordinary installation. See the discovery rules below when a
-device cannot report a supported target.
+Do not use a 1.64 image on the round board or patch pins during an ordinary
+installation. See the discovery rules below when a device cannot report a
+supported target.
+
+**The 1.64 comes in two revisions, V1 and V1.1, and both use the same
+`amoled-1.64` bundle from firmware 1.4.5.** They wire the display's
+chip-select line to different pins; 1.4.5 drives both, so you do not need to
+know which one you have to install it. Waveshare marks the revision on the
+board: on **V1** the version silkscreen is at the top of the PCB, on **V1.1**
+it is on the right side, near the pin headers (see Waveshare's
+[revision guide](https://docs.waveshare.com/ESP32-S3-Touch-AMOLED-1.64)). New
+boards are likely to be V1.1.
+
+**Firmware older than 1.4.5 leaves a V1.1 screen black.** Everything else still
+works: the board answers over USB (`INFO`, `identify`, `install.py verify`) and
+the Taby app can still connect to it, so those checks passing does not prove
+the screen. The fix is to install 1.4.5 or newer; nothing else needs to change.
+`install.py inspect` lists the revisions a bundle runs on as `pcb_revisions`;
+a 1.64 bundle that lists only `V1` predates 1.4.5.
 
 Connect a known **data-capable** USB cable directly to the computer. Close Taby,
 serial monitors, and other applications using the port for the installation.
@@ -90,10 +106,13 @@ continue to steps 3 and 4. Do not flash an intermediate firmware just to make
 `identify` work. If the port itself cannot be opened, resolve the connection
 problem using the USB section below.
 
-- **`firmware_target`:** use the returned `board` and `revision` for an update
-  when the existing display works correctly. Do not ask the user to read a PCB
-  marking again if this working target is already established. `amoled-1.64`
-  currently maps to V1; `round-1.32` maps to the original round board.
+- **`firmware_target`:** use the returned `board` for an update. Do not ask the
+  user to read a PCB marking again if this target is already established.
+  `pcb_revisions` lists the PCB revisions the board's current release runs on.
+  `amoled-1.64` lists V1 and V1.1 and returns `revision: null`, because one image
+  serves both and the running firmware cannot tell which board it is on; on
+  firmware older than 1.4.5, `next_step` says a V1.1 screen stays black until
+  1.4.5 or newer is installed. `round-1.32` returns `revision: "original"`.
 - **`unknown` or no Taby reply:** older firmware (including the tested 1.0.6
   build), blank boards, and vendor demos may not report a target. Ask for the
   board marking, order details that specify the revision, or a clear PCB photo.
@@ -106,8 +125,10 @@ blank screen. Firmware versions, asset versions, flash capacity, and ESP32 chip
 revision are not proof of the Waveshare PCB revision. A later update can reuse a
 target whose display was already tested successfully.
 
-For 1.64 V1/V2, Waveshare documents identification by PCB marking and different
-LCD chip-select wiring, not a USB-readable revision ID. Use the
+For 1.64 V1/V1.1, Waveshare documents identification by PCB marking and
+different LCD chip-select wiring, not a USB-readable revision ID. From 1.4.5
+the one `amoled-1.64` bundle drives both chip-select pins, so the revision
+matters only for older firmware. Use the
 [manufacturer's illustrated revision guide](https://docs.waveshare.com/ESP32-S3-Touch-AMOLED-1.64)
 when discovery is inconclusive. Do not trial-flash multiple board images as an
 automatic detection method. If the owner explicitly authorizes a development
@@ -221,7 +242,7 @@ calling a tool on the Taby app's maintained MCP interface and checking its resul
   try `PYTHON tools/device.py reset --port PORT`. This requests a normal USB
   reset without writing flash. Wait a few seconds, list ports, and run `verify`.
   If software reset fails, use the board's buttons below.
-- **1.64 V1:** hold BOOT, press/release RESET, then release BOOT.
+- **1.64 (V1 or V1.1):** hold BOOT, press/release RESET, then release BOOT.
 - **Round 1.32:** hold BOOT while powering the board on again, then release BOOT.
   Follow [Waveshare's board guide](https://docs.waveshare.com/ESP32-S3-Touch-AMOLED-1.32).
 - List ports again; bootloader and running firmware can enumerate differently.
@@ -240,9 +261,11 @@ complete installation. Do not guess offsets or mix files from different bundles.
 
 Release BOOT, reset normally, and run `install.py verify` with the current port.
 If the manual installation was incomplete, use the complete matching bundle
-with `install.py flash` above. If verification passes but the animation remains
-blank, recheck the physical board/revision and report the display failure;
-repeated flashing or a successful `identify` is not visual verification.
+with `install.py flash` above. If verification passes but a 1.64's screen stays
+black, check the firmware version first: below 1.4.5, a V1.1 board is expected
+to stay black (see step 1), and installing 1.4.5 or newer is the fix. Otherwise
+recheck the physical board/revision and report the display failure; repeated
+flashing or a successful `identify` is not visual verification.
 
 Thanks to [@gmelfe](https://github.com/gmelfe) for reporting the first-install
 confusion and sharing the recovery steps that helped improve this guide.

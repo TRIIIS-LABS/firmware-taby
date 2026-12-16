@@ -6,7 +6,7 @@ import subprocess
 import sys
 import time
 
-from common import BOARDS, load_bundle
+from common import BOARDS, load_bundle, pcb_revisions
 
 
 def flash_command(port, board, files):
@@ -39,6 +39,7 @@ def main():
     args = parser.parse_args()
     manifest, files = load_bundle(args.bundle, args.board)
     print(json.dumps({"board": manifest["board"], "revision": manifest["revision"],
+                      "pcb_revisions": pcb_revisions(manifest),
                       "firmware": manifest["firmware_version"], "assets": manifest["assets_version"],
                       "images": [{"offset": hex(o), "file": p.name} for o, p in files],
                       "settings": "NVS and factory identity partitions are not written"}, indent=2))
@@ -51,7 +52,7 @@ def main():
         if not args.confirmed_board:
             parser.error("Run device.py identify; establish the working target or identify it with the user, then pass --confirmed-board")
         # esptool's ROM read resets the device but does not write flash. A generic
-        # ESP32-S3 chip ID cannot distinguish a round board or the 1.64 V1/V2.
+        # ESP32-S3 chip ID cannot distinguish a round board or the 1.64 V1/V1.1.
         probe = subprocess.run([sys.executable, "-m", "esptool", "--chip", "esp32s3",
                                 "--port", args.port, "flash_id"], capture_output=True, text=True)
         if probe.returncode:

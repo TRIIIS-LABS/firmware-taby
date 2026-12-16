@@ -98,9 +98,33 @@ def identify(actual):
         if field in actual and actual[field] != expected:
             return {**result, "status": "conflict",
                     "next_step": "Display dimensions conflict with the reported target. Resolve the mismatch before flashing."}
-    return {**result, "status": "firmware_target", "board": target,
-            "revision": profile["revision"], "evidence": "running_firmware_metadata",
-            "next_step": "Use this target for an update if the existing display is working correctly. This identifies the installed build, not an independent PCB revision measurement."}
+    revisions = list(profile["pcb_revisions"])
+    if len(revisions) == 1:
+        return {**result, "status": "firmware_target", "board": target,
+                "revision": revisions[0], "pcb_revisions": revisions,
+                "evidence": "running_firmware_metadata",
+                "next_step": "Use this target for an update if the existing display is working correctly. This identifies the installed build, not an independent PCB revision measurement."}
+    # One image serves every listed revision, so the target cannot say which
+    # one this board is, and an update does not need to know.
+    next_step = (f"Use this target for an update: its current release runs on PCB revisions "
+                 f"{' and '.join(revisions)}, so the revision does not change the bundle. "
+                 f"The revision is not measured here.")
+    running = version_tuple(actual.get("firmware_version"))
+    for revision, first in profile["pcb_revisions"].items():
+        if running and first and running < version_tuple(first):
+            next_step += (f" Firmware {actual['firmware_version']} predates {revision} support: on a "
+                          f"{revision} board it answers over USB while the screen stays black. "
+                          f"Install {first} or newer.")
+    return {**result, "status": "firmware_target", "board": target, "revision": None,
+            "pcb_revisions": revisions, "evidence": "running_firmware_metadata",
+            "next_step": next_step}
+
+
+def version_tuple(version):
+    """1.4.5 -> (1, 4, 5); None for anything that is not dotted numbers."""
+    if not isinstance(version, str) or not re.fullmatch(r"\d+(\.\d+)*", version):
+        return None
+    return tuple(int(part) for part in version.split("."))
 
 
 def main():

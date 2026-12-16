@@ -46,9 +46,28 @@ class DeviceTests(unittest.TestCase):
                                   "display_width": 280, "display_height": 456,
                                   "setup_ap_password": "private"})
         self.assertEqual(result["board"], "amoled-1.64")
-        self.assertEqual(result["revision"], "V1")
         self.assertFalse(result["physical_revision_verified"])
         self.assertNotIn("setup_ap_password", result["device"])
+
+    def test_one_164_image_serves_v1_and_v1_1_so_identify_names_no_single_revision(self):
+        result = device.identify({"hardware_target": "amoled-1.64", "firmware_version": "1.4.5"})
+        self.assertEqual(result["status"], "firmware_target")
+        self.assertIsNone(result["revision"], "the target cannot tell V1 from V1.1")
+        self.assertEqual(result["pcb_revisions"], ["V1", "V1.1"])
+        self.assertNotIn("black", result["next_step"])
+
+    def test_164_firmware_before_v1_1_support_says_a_v1_1_screen_stays_black(self):
+        for version in ("1.4.4", "1.2.0", "1.0.8"):
+            with self.subTest(version=version):
+                step = device.identify({"hardware_target": "amoled-1.64",
+                                        "firmware_version": version})["next_step"]
+                self.assertIn("V1.1", step)
+                self.assertIn("black", step)
+                self.assertIn("1.4.5", step)
+
+    def test_a_board_with_one_revision_still_names_it(self):
+        result = device.identify({"hardware_target": "round-1.32", "firmware_version": "1.4.4"})
+        self.assertEqual((result["revision"], result["pcb_revisions"]), ("original", ["original"]))
 
     def test_legacy_firmware_does_not_guess_from_asset_version(self):
         result = device.identify({"firmware_version": "1.0.6", "assets_version": "0.3.2"})

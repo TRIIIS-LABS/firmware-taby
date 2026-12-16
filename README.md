@@ -42,7 +42,7 @@ You'll need a supported board and a **USB data cable**.
 <td width="430" valign="top">
 <h3>Taby 1.64</h3>
 <p>The rectangular one.<br>280 × 456 AMOLED · 84 animations</p>
-<p><strong>Waveshare ESP32-S3-Touch-AMOLED-1.64</strong></p>
+<p><strong>Waveshare ESP32-S3-Touch-AMOLED-1.64</strong><br>V1 or V1.1 (V1.1 from firmware 1.4.5)</p>
 <p><a href="https://www.waveshare.com/esp32-s3-touch-amoled-1.64.htm?&amp;aff_id=134369">Get the board ↗</a> &nbsp;·&nbsp; <a href="#a-home-for-your-taby">Print its case</a></p>
 </td>
 <td width="430" valign="top">
@@ -53,6 +53,11 @@ You'll need a supported board and a **USB data cable**.
 </td>
 </tr>
 </table>
+
+Both revisions of the 1.64 use the same firmware from 1.4.5. You can tell them
+apart by where the version is printed: at the top of the board on V1, on the
+right side near the pin headers on V1.1. On firmware older than 1.4.5 a V1.1
+board connects over USB but its screen stays black; install 1.4.5 or newer.
 
 **More screens coming soon.** Check [board compatibility](INSTALL.md) before buying.
 
